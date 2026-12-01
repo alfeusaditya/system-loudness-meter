@@ -3,7 +3,7 @@ import CoreAudio
 import AudioToolbox
 
 // Captures the mixed output of every process on the Mac using a Core Audio
-// global process tap (macOS 14.2+). The tap is attached to a private aggregate
+// per-device process tap (macOS 14.2+). The tap is attached to a private aggregate
 // device so we get an IOProc callback with the system mix.
 
 enum TapError: LocalizedError {
@@ -106,10 +106,10 @@ struct OutputDevice {
     let channels: Int
 }
 
-/// What the meter listens to. No device: every app mixed to stereo (global tap).
-/// A device: only audio sent to that device, without downmix, one channel pair.
-/// The global stereo mix averages all channels of a multichannel output
-/// (e.g. 70-ch MADIface Pro reads ~31 dB low), so pro interfaces need a device source.
+/// What the meter listens to: everything every app sends to one output device,
+/// without downmix, one channel pair. No device = follow the system default output.
+/// There is deliberately no global stereo tap: macOS folds every channel of a
+/// multichannel output into L/R at reduced level (70-ch MADIface Pro read ~31 dB low).
 struct MeterSource: Hashable {
     var deviceUID: String?
     var pair = 0   // 0 = ch 1–2, 1 = ch 3–4, ...
@@ -127,7 +127,8 @@ struct MeterSource: Hashable {
 
     /// Every selectable source with its menu label.
     static func all() -> [(MeterSource, String)] {
-        var out: [(MeterSource, String)] = [(MeterSource(), "Semua aplikasi (stereo)")]
+        let def = (try? CA.defaultOutputDevice()).flatMap { try? CA.string($0, kAudioObjectPropertyName) } ?? "—"
+        var out: [(MeterSource, String)] = [(MeterSource(), "Ikuti output default (\(def))")]
         for d in CA.outputDevices() {
             if d.channels <= 2 {
                 out.append((MeterSource(deviceUID: d.uid), d.name))
@@ -158,25 +159,17 @@ final class SystemAudioTap {
     func start(source: MeterSource, handler: @escaping Handler) throws {
         stop()
 
-        // A device that was unplugged falls back to the global mix instead of failing.
-        let deviceTap = source.deviceUID.flatMap { CA.device(uid: $0) }
-        let outID = try deviceTap ?? CA.defaultOutputDevice()
+        // No device chosen, or it was unplugged: follow the system default output.
+        let outID = try source.deviceUID.flatMap { CA.device(uid: $0) } ?? CA.defaultOutputDevice()
         deviceID = outID
         let outUID = try CA.string(outID, kAudioDevicePropertyDeviceUID)
         let name = (try? CA.string(outID, kAudioObjectPropertyName)) ?? "Unknown"
 
-        let desc: CATapDescription
-        var pair = 0
-        if deviceTap != nil {
-            // shortcut: taps the device's first output stream only, add a stream choice if a device ever splits channels across streams
-            desc = CATapDescription(__excludingProcesses: [], andDeviceUID: outUID, withStream: 0)
-            let ch = CA.outputChannels(outID)
-            pair = ch > 2 ? min(source.pair, ch / 2 - 1) : 0
-            outputDeviceName = ch > 2 ? "\(name) · \(CA.pairLabel(outID, pair))" : name
-        } else {
-            desc = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
-            outputDeviceName = "Semua aplikasi → \(name)"
-        }
+        // shortcut: taps the device's first output stream only, add a stream choice if a device ever splits channels across streams
+        let desc = CATapDescription(__excludingProcesses: [], andDeviceUID: outUID, withStream: 0)
+        let ch = CA.outputChannels(outID)
+        let pair = ch > 2 ? min(source.pair, ch / 2 - 1) : 0
+        outputDeviceName = ch > 2 ? "\(name) · \(CA.pairLabel(outID, pair))" : name
         desc.uuid = UUID()
         desc.name = "System Loudness Meter Tap"
         desc.isPrivate = true
@@ -186,7 +179,7 @@ final class SystemAudioTap {
         try check(AudioHardwareCreateProcessTap(desc, &tid), "Membuat process tap")
         tapID = tid
         format = try CA.get(tapID, kAudioTapPropertyFormat, AudioStreamBasicDescription())
-        skipFromEnd = deviceTap != nil ? max(0, Int(format.mChannelsPerFrame) - pair * 2 - 2) : 0
+        skipFromEnd = max(0, Int(format.mChannelsPerFrame) - pair * 2 - 2)
 
         let config: [String: Any] = [
             kAudioAggregateDeviceNameKey: "System Loudness Meter",

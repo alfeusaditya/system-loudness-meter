@@ -223,7 +223,7 @@ final class MeterModel {
             let st = paused ? "Dijeda (M/S tetap jalan)" : "Mengukur"
             if running && status != st { status = st }
         } else if running && now.timeIntervalSince(lastCallbackTime) > 2 {
-            if status != "Tidak ada data audio dari sistem" { status = "Tidak ada data audio dari sistem" }
+            if status != "Hening (tidak ada audio ke device ini)" { status = "Hening (tidak ada audio ke device ini)" }
         }
 
         menuCounter += 1

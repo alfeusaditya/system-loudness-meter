@@ -35,7 +35,7 @@ This repository has two apps:
 - **True Peak** (dBTP) using polyphase oversampling: 4× up to 48 kHz, 2× up to 96 kHz
 - Max Momentary and Max Short-term (full app)
 - Target presets for Spotify/YouTube −14, Apple Music −16, Podcast −16, EBU R128 −23, and ATSC A/85 −24 (full app)
-- **Source selection**: every app mixed to stereo (default), or one output device and channel pair without downmix, e.g. *MADIface Pro · ch 1–2* (menu **Sumber** in Lite, picker in the full app header)
+- **Source selection**: the system default output (default), or one output device and channel pair, e.g. *MADIface Pro · ch 1–2 (Analog 1 / Analog 2)*. Never downmixed (menu **Sumber** in Lite, picker in the full app header)
 - Restarts capture automatically when you change the output device or its sample rate
 - Universal binary (Apple Silicon + Intel)
 
@@ -61,18 +61,19 @@ Apps ──► output device (Realphones, audio interface, …) ──► volume
 ```
 
 macOS has no single "last" master bus: every output device is its own
-endpoint. So you choose a **source**:
+endpoint. So you choose a **source**. It always reads everything that every app
+sends to that device, mixed, without downmix:
 
-| Source | What it reads | Use it when |
-|---|---|---|
-| **Semua aplikasi (stereo)** (default) | Every app's output, mixed to stereo | Apps play to a stereo device (built-in, headphones, Realphones, AirPods) |
-| **Device · ch X–Y** | Only audio sent to that device, no downmix, one channel pair | Apps play to a **multichannel interface** (RME MADIface, UAD, MOTU, …) |
+| Source | What it reads |
+|---|---|
+| **Ikuti output default** (default) | The device macOS is outputting to; follows it when you switch |
+| **Device · ch X–Y** | One device and channel pair, e.g. your **multichannel interface's** main outs (RME MADIface, UAD, MOTU, …) |
 
-> **Why multichannel interfaces need a device source:** the global stereo mix
-> folds *all* of a device's channels into L/R. Reaper playing to channels 1–2 of
-> a 70-channel MADIface Pro then reads about **31 dB too low**. Measured with the
-> same playback: *Semua aplikasi* −46.0 LUFS, *MADIface Pro · ch 1–2 (Analog 1 / Analog 2)*
-> −14.1 LUFS.
+> **Why there is no "all apps" mode:** macOS's global stereo tap folds *every*
+> channel of a multichannel output into L/R at reduced level. Reaper playing to
+> channels 1–2 of a 70-channel MADIface Pro read **−46.0 LUFS** through it, against
+> **−14.1 LUFS** on *MADIface Pro · ch 1–2* for the same playback. That is wrong
+> information for a meter, so the app never uses it.
 >
 > **Tip:** pick your interface's main outs as the source. Virtual devices such as
 > Realphones System-Wide also play out through that interface, so it is the true
@@ -148,7 +149,7 @@ Apps you build yourself are not blocked, because they never get the quarantine f
 SystemLoudnessMeterLite/
   Sources/main.swift            menu bar UI (AppKit, NSStatusItem)
   Sources/Loudness.swift        BS.1770 DSP: K-weighting, gating, LRA, true peak
-  Sources/SystemAudioTap.swift  process tap (global or per device) + private aggregate device, source list
+  Sources/SystemAudioTap.swift  per-device process tap + private aggregate device, source list
   Info.plist, build.sh          ./build.sh install replaces the /Applications copy
 SystemLoudnessMeter/
   Sources/App.swift             SwiftUI window + menu bar extra
@@ -176,9 +177,10 @@ Tests/
 
 Meter LUFS dan True Peak untuk seluruh output audio Mac, sesuai standar
 BS.1770-4 / EBU R128. Meter ini hanya *membaca* salinan audio, sebelum volume Mac,
-jadi tidak pernah mengubah volume atau suara. Kalau memakai audio interface
-multichannel (mis. MADIface Pro), pilih **Sumber → device · ch 1–2**, karena mode
-"Semua aplikasi" melebur semua channel ke stereo dan angkanya jadi terlalu rendah. Untuk build, jalankan
+jadi tidak pernah mengubah volume atau suara. Meter selalu membaca gabungan semua
+aplikasi yang menuju satu device, tanpa dilebur. Kalau memakai audio interface
+multichannel (mis. MADIface Pro), pilih **Sumber → MADIface Pro · ch 1–2 (Analog 1 / Analog 2)**
+sebagai titik akhir chain. Untuk build, jalankan
 `./SystemLoudnessMeterLite/build.sh` (butuh macOS 14.2+ dan Command Line Tools).
 
 ## License
