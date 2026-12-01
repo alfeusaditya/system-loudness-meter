@@ -41,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var source = MeterSource.saved {
         didSet { MeterSource.saved = source }
     }
-    private let loginItem = NSMenuItem(title: "Buka saat login", action: #selector(toggleLogin), keyEquivalent: "")
+    private let loginItem = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ n: Notification) {
         item.button?.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
@@ -67,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             try tap.start(source: source) { list in b.engine?.process(list) }
             let f = tap.format
             guard f.mFormatID == kAudioFormatLinearPCM, f.mFormatFlags & kAudioFormatFlagIsFloat != 0,
-                  f.mBitsPerChannel == 32 else { throw TapError.status("Format tap tidak didukung", -1) }
+                  f.mBitsPerChannel == 32 else { throw TapError.status("Unsupported tap format", -1) }
             box.engine = LoudnessEngine(sampleRate: f.mSampleRate, shared: shared, skipFromEnd: tap.skipFromEnd)
             errorText = nil
             statusItem.title = "\(tap.outputDeviceName) · \(String(format: "%.1f", f.mSampleRate / 1000)) kHz"
@@ -138,7 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(statusItem)
         menu.addItem(.separator())
 
-        let show = NSMenuItem(title: "Tampilkan di menu bar", action: nil, keyEquivalent: "")
+        let show = NSMenuItem(title: "Show in Menu Bar", action: nil, keyEquivalent: "")
         let sub = NSMenu()
         for m in DisplayMode.allCases {
             let mi = NSMenuItem(title: m.rawValue, action: #selector(pickMode(_:)), keyEquivalent: "")
@@ -150,7 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         show.submenu = sub
         menu.addItem(show)
 
-        let src = NSMenuItem(title: "Sumber", action: nil, keyEquivalent: "")
+        let src = NSMenuItem(title: "Source", action: nil, keyEquivalent: "")
         src.submenu = sourceMenu
         menu.addItem(src)
 
@@ -160,7 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         loginItem.target = self
         menu.addItem(loginItem)
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Keluar", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         item.menu = menu
     }
 

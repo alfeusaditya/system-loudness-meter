@@ -35,7 +35,7 @@ This repository has two apps:
 - **True Peak** (dBTP) using polyphase oversampling: 4× up to 48 kHz, 2× up to 96 kHz
 - Max Momentary and Max Short-term (full app)
 - Target presets for Spotify/YouTube −14, Apple Music −16, Podcast −16, EBU R128 −23, and ATSC A/85 −24 (full app)
-- **Source selection**: the system default output (default), or one output device and channel pair, e.g. *MADIface Pro · ch 1–2 (Analog 1 / Analog 2)*. Never downmixed (menu **Sumber** in Lite, picker in the full app header)
+- **Source selection**: the system default output (default), or one output device and channel pair, e.g. *MADIface Pro · ch 1–2 (Analog 1 / Analog 2)*. Never downmixed (menu **Source** in Lite, picker in the full app header)
 - Restarts capture automatically when you change the output device or its sample rate
 - Universal binary (Apple Silicon + Intel)
 
@@ -66,7 +66,7 @@ sends to that device, mixed, without downmix:
 
 | Source | What it reads |
 |---|---|
-| **Ikuti output default** (default) | The device macOS is outputting to; follows it when you switch |
+| **Follow default output** (default) | The device macOS is outputting to; follows it when you switch |
 | **Device · ch X–Y** | One device and channel pair, e.g. your **multichannel interface's** main outs (RME MADIface, UAD, MOTU, …) |
 
 > **Why there is no "all apps" mode:** macOS's global stereo tap folds *every*
@@ -170,7 +170,6 @@ Tests/
   real playback test. Bluetooth/AirPods sample-rate switches, Intel Macs, and
   macOS 14.x have not been tested yet.
 - A device source reads the device's first output stream only.
-- The UI is in Indonesian.
 - There is no auto-update, and builds are not notarized.
 
 ## Ringkasan (Bahasa Indonesia)
@@ -179,7 +178,7 @@ Meter LUFS dan True Peak untuk seluruh output audio Mac, sesuai standar
 BS.1770-4 / EBU R128. Meter ini hanya *membaca* salinan audio, sebelum volume Mac,
 jadi tidak pernah mengubah volume atau suara. Meter selalu membaca gabungan semua
 aplikasi yang menuju satu device, tanpa dilebur. Kalau memakai audio interface
-multichannel (mis. MADIface Pro), pilih **Sumber → MADIface Pro · ch 1–2 (Analog 1 / Analog 2)**
+multichannel (mis. MADIface Pro), pilih **Source → MADIface Pro · ch 1–2 (Analog 1 / Analog 2)**
 sebagai titik akhir chain. Untuk build, jalankan
 `./SystemLoudnessMeterLite/build.sh` (butuh macOS 14.2+ dan Command Line Tools).
 

@@ -12,6 +12,6 @@
     <key>LSMinimumSystemVersion</key><string>14.2</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>System Loudness Meter membaca audio output sistem untuk mengukur LUFS dan True Peak. Audio tidak direkam atau disimpan.</string>
+    <string>System Loudness Meter reads your Mac's audio output to measure LUFS and True Peak. Audio is never recorded or stored.</string>
 </dict>
 </plist>

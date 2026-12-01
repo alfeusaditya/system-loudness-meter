@@ -13,6 +13,6 @@
     <key>NSHighResolutionCapable</key><true/>
     <key>LSUIElement</key><true/>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>Loudness Meter Lite membaca audio output sistem untuk mengukur LUFS dan True Peak. Audio tidak direkam atau disimpan.</string>
+    <string>Loudness Meter Lite reads your Mac's audio output to measure LUFS and True Peak. Audio is never recorded or stored.</string>
 </dict>
 </plist>

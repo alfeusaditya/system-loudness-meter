@@ -109,24 +109,24 @@ struct HeaderBar: View {
                     .font(.system(size: 11)).foregroundStyle(Palette.dim).lineLimit(1)
             }
             Spacer()
-            Picker("Sumber", selection: Bindable(m).source) {
+            Picker("Source", selection: Bindable(m).source) {
                 ForEach(m.sources, id: \.0) { Text($0.1).tag($0.0) }
             }
             .labelsHidden()
             .frame(width: 220)
-            .help("Pilih device + pasangan channel untuk interface multichannel (mis. MADIface Pro ch 1–2)")
+            .help("Pick a device and channel pair, e.g. your interface's main outs (MADIface Pro ch 1–2)")
             Picker("Target", selection: Bindable(m).target) {
                 ForEach(LoudnessTarget.allCases) { Text($0.rawValue).tag($0) }
             }
             .labelsHidden()
             .frame(width: 200)
-            Button(m.paused ? "Lanjut" : "Jeda") { m.paused.toggle() }
+            Button(m.paused ? "Resume" : "Pause") { m.paused.toggle() }
             Button("Reset") { m.reset() }.keyboardShortcut("r", modifiers: .command)
             Toggle(isOn: Bindable(m).alwaysOnTop) { Image(systemName: "pin.fill") }
                 .toggleStyle(.button)
-                .help("Selalu di atas jendela lain")
+                .help("Keep above other windows")
             if !m.running {
-                Button("Coba lagi") { m.start() }
+                Button("Retry") { m.start() }
             }
         }
     }
@@ -151,7 +151,7 @@ struct BigReadouts: View {
     private var deltaText: String {
         guard m.integrated.isFinite else { return "target \(fmt(m.target.lufs))" }
         let d = m.integrated - m.target.lufs
-        return (d >= 0 ? "+" : "") + fmt(d) + " LU dari target"
+        return (d >= 0 ? "+" : "") + fmt(d) + " LU from target"
     }
 }
 
@@ -167,8 +167,8 @@ struct StatRow: View {
             SmallValue(title: "LRA", value: "\(fmt(m.lra)) LU", color: .white, sub: "loudness range")
             SmallValue(title: "MAX M / S", value: "\(fmt(m.maxMomentary)) / \(fmt(m.maxShortTerm))",
                        color: .white, sub: "LUFS")
-            SmallValue(title: "DURASI", value: duration, color: .white,
-                       sub: m.paused ? "dijeda" : "terukur")
+            SmallValue(title: "DURATION", value: duration, color: .white,
+                       sub: m.paused ? "paused" : "measured")
         }
     }
 
@@ -403,7 +403,7 @@ struct HistoryGraph: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
-                Text("RIWAYAT 60 DETIK").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.dim)
+                Text("60 S HISTORY").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.dim)
                 Label("Momentary", systemImage: "circle.fill").foregroundStyle(Palette.momentary)
                 Label("Short-term", systemImage: "circle.fill").foregroundStyle(Palette.shortTerm)
                 Label("Target", systemImage: "minus").foregroundStyle(.white.opacity(0.7))
@@ -456,12 +456,12 @@ struct MenuContent: View {
         Text("True Peak max: \(fmt(m.maxTruePeak)) dBTP")
         Text("LRA: \(fmt(m.lra)) LU")
         Divider()
-        Button("Tampilkan Meter") {
+        Button("Show Meter") {
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
         }
-        Button("Reset Pengukuran") { m.reset() }
+        Button("Reset Measurement") { m.reset() }
         Divider()
-        Button("Keluar") { NSApp.terminate(nil) }.keyboardShortcut("q")
+        Button("Quit") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
 }

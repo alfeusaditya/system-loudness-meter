@@ -55,7 +55,7 @@ final class MeterModel {
     var deviceName = "—"
     var sampleRate = 0.0
     var oversampling = 4
-    var status = "Memulai…"
+    var status = "Starting…"
     var running = false
     var signalPresent = false
     var menuText = "— LUFS"
@@ -115,7 +115,7 @@ final class MeterModel {
             let fmt = tap.format
             guard fmt.mFormatID == kAudioFormatLinearPCM,
                   fmt.mFormatFlags & kAudioFormatFlagIsFloat != 0, fmt.mBitsPerChannel == 32 else {
-                throw TapError.status("Format tap tidak didukung", -1)
+                throw TapError.status("Unsupported tap format", -1)
             }
             let e = LoudnessEngine(sampleRate: fmt.mSampleRate, shared: shared, skipFromEnd: tap.skipFromEnd)
             box.engine = e
@@ -124,7 +124,7 @@ final class MeterModel {
             oversampling = e.oversampling
             deviceName = tap.outputDeviceName
             running = true
-            status = "Mengukur"
+            status = "Measuring"
             lastCallbackTime = Date()
             installRateListener()
         } catch {
@@ -220,10 +220,10 @@ final class MeterModel {
         if callbacks != lastCallbacks {
             lastCallbacks = callbacks
             lastCallbackTime = now
-            let st = paused ? "Dijeda (M/S tetap jalan)" : "Mengukur"
+            let st = paused ? "Paused (M/S still running)" : "Measuring"
             if running && status != st { status = st }
         } else if running && now.timeIntervalSince(lastCallbackTime) > 2 {
-            if status != "Hening (tidak ada audio ke device ini)" { status = "Hening (tidak ada audio ke device ini)" }
+            if status != "Silent (no audio to this device)" { status = "Silent (no audio to this device)" }
         }
 
         menuCounter += 1

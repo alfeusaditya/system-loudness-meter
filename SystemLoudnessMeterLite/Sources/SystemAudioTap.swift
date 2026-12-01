@@ -11,7 +11,7 @@ enum TapError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .status(let what, let s): return "\(what) gagal (OSStatus \(s))"
+        case .status(let what, let s): return "\(what) failed (OSStatus \(s))"
         }
     }
 }
@@ -31,7 +31,7 @@ enum CA {
         var size = UInt32(MemoryLayout<T>.size)
         var value = initial
         try withUnsafeMutablePointer(to: &value) { p in
-            try check(AudioObjectGetPropertyData(obj, &addr, 0, nil, &size, p), "Baca property")
+            try check(AudioObjectGetPropertyData(obj, &addr, 0, nil, &size, p), "Read property")
         }
         return value
     }
@@ -40,7 +40,7 @@ enum CA {
         var addr = address(sel)
         var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
         var value: Unmanaged<CFString>?
-        try check(AudioObjectGetPropertyData(obj, &addr, 0, nil, &size, &value), "Baca string property")
+        try check(AudioObjectGetPropertyData(obj, &addr, 0, nil, &size, &value), "Read string property")
         return (value?.takeRetainedValue() as String?) ?? ""
     }
 
@@ -128,7 +128,7 @@ struct MeterSource: Hashable {
     /// Every selectable source with its menu label.
     static func all() -> [(MeterSource, String)] {
         let def = (try? CA.defaultOutputDevice()).flatMap { try? CA.string($0, kAudioObjectPropertyName) } ?? "—"
-        var out: [(MeterSource, String)] = [(MeterSource(), "Ikuti output default (\(def))")]
+        var out: [(MeterSource, String)] = [(MeterSource(), "Follow default output (\(def))")]
         for d in CA.outputDevices() {
             if d.channels <= 2 {
                 out.append((MeterSource(deviceUID: d.uid), d.name))
@@ -176,7 +176,7 @@ final class SystemAudioTap {
         desc.muteBehavior = .unmuted
 
         var tid = AudioObjectID(kAudioObjectUnknown)
-        try check(AudioHardwareCreateProcessTap(desc, &tid), "Membuat process tap")
+        try check(AudioHardwareCreateProcessTap(desc, &tid), "Create process tap")
         tapID = tid
         format = try CA.get(tapID, kAudioTapPropertyFormat, AudioStreamBasicDescription())
         skipFromEnd = max(0, Int(format.mChannelsPerFrame) - pair * 2 - 2)
@@ -196,13 +196,13 @@ final class SystemAudioTap {
         ]
 
         var agg = AudioObjectID(kAudioObjectUnknown)
-        try check(AudioHardwareCreateAggregateDevice(config as CFDictionary, &agg), "Membuat aggregate device")
+        try check(AudioHardwareCreateAggregateDevice(config as CFDictionary, &agg), "Create aggregate device")
         aggregateID = agg
 
         try check(AudioDeviceCreateIOProcIDWithBlock(&procID, aggregateID, queue) { _, inData, _, _, _ in
             handler(inData)
-        }, "Membuat IOProc")
-        try check(AudioDeviceStart(aggregateID, procID), "Memulai capture")
+        }, "Create IOProc")
+        try check(AudioDeviceStart(aggregateID, procID), "Start capture")
     }
 
     func stop() {
