@@ -70,8 +70,15 @@ endpoint. So you choose a **source**:
 
 > **Why multichannel interfaces need a device source:** the global stereo mix
 > folds *all* of a device's channels into L/R. Reaper playing to channels 1–2 of
-> a 70-channel MADIface Pro then reads about **31 dB too low** (−18 LUFS shows
-> as about −50). Pick *MADIface Pro · ch 1–2* and the reading is correct.
+> a 70-channel MADIface Pro then reads about **31 dB too low**. Measured with the
+> same playback: *Semua aplikasi* −46.0 LUFS, *MADIface Pro · ch 1–2 (Analog 1 / Analog 2)*
+> −14.1 LUFS.
+>
+> **Tip:** pick your interface's main outs as the source. Virtual devices such as
+> Realphones System-Wide also play out through that interface, so it is the true
+> last point in the chain: it read correctly both with Reaper → MADIface directly
+> (−14.1) and with Reaper → Realphones → MADIface (−14.7, after Realphones processing).
+> Source labels show the driver's channel names, e.g. *ch 1–2 (Analog 1 / Analog 2)*.
 
 - What the meter measures is the **content level, before the Mac volume
   control** and before any processing on the output device. Muting or lowering

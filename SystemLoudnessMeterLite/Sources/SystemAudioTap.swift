@@ -81,6 +81,24 @@ enum CA {
     }
 }
 
+extension CA {
+    /// "ch 1–2 (Analog 1 / Analog 2)" when the driver names its channels, else "ch 1–2".
+    static func pairLabel(_ id: AudioObjectID, _ pair: Int) -> String {
+        let a = pair * 2 + 1, b = a + 1
+        func name(_ ch: Int) -> String? {
+            var addr = AudioObjectPropertyAddress(mSelector: kAudioObjectPropertyElementName,
+                                                  mScope: kAudioObjectPropertyScopeOutput, mElement: UInt32(ch))
+            var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+            var value: Unmanaged<CFString>?
+            guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &value) == noErr,
+                  let s = value?.takeRetainedValue() as String?, !s.isEmpty else { return nil }
+            return s
+        }
+        guard let na = name(a), let nb = name(b) else { return "ch \(a)–\(b)" }
+        return "ch \(a)–\(b) (\(na) / \(nb))"
+    }
+}
+
 struct OutputDevice {
     let id: AudioObjectID
     let uid: String
@@ -115,7 +133,7 @@ struct MeterSource: Hashable {
                 out.append((MeterSource(deviceUID: d.uid), d.name))
             } else {
                 for p in 0..<(d.channels / 2) {
-                    out.append((MeterSource(deviceUID: d.uid, pair: p), "\(d.name) · ch \(p * 2 + 1)–\(p * 2 + 2)"))
+                    out.append((MeterSource(deviceUID: d.uid, pair: p), "\(d.name) · \(CA.pairLabel(d.id, p))"))
                 }
             }
         }
@@ -154,7 +172,7 @@ final class SystemAudioTap {
             desc = CATapDescription(__excludingProcesses: [], andDeviceUID: outUID, withStream: 0)
             let ch = CA.outputChannels(outID)
             pair = ch > 2 ? min(source.pair, ch / 2 - 1) : 0
-            outputDeviceName = ch > 2 ? "\(name) ch \(pair * 2 + 1)–\(pair * 2 + 2)" : name
+            outputDeviceName = ch > 2 ? "\(name) · \(CA.pairLabel(outID, pair))" : name
         } else {
             desc = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
             outputDeviceName = "Semua aplikasi → \(name)"
