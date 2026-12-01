@@ -144,9 +144,13 @@ final class LoudnessEngine {
     private var sumSq = 0.0
     private var blockTP = (0.0, 0.0)
 
-    init(sampleRate: Double, shared: SharedMeterState) {
+    private let skipFromEnd: Int
+
+    /// - Parameter skipFromEnd: channels after the metered pair (0 = last two channels).
+    init(sampleRate: Double, shared: SharedMeterState, skipFromEnd: Int = 0) {
         self.sampleRate = sampleRate
         self.shared = shared
+        self.skipFromEnd = skipFromEnd
         shelf = [KWeighting.shelf(sampleRate), KWeighting.shelf(sampleRate)]
         hp = [KWeighting.highpass(sampleRate), KWeighting.highpass(sampleRate)]
         tp = [TruePeakDetector(sampleRate: sampleRate), TruePeakDetector(sampleRate: sampleRate)]
@@ -162,6 +166,7 @@ final class LoudnessEngine {
         // Walk buffers from the end, picking the last two channels without allocating.
         var rightCh: (UnsafePointer<Float>, Int, Int)?   // (base, stride, frames)
         var leftCh: (UnsafePointer<Float>, Int, Int)?
+        var toSkip = skipFromEnd
         var bi = abl.count - 1
         while bi >= 0 && leftCh == nil {
             let buf = abl[bi]
@@ -172,7 +177,8 @@ final class LoudnessEngine {
             let p = UnsafePointer(data.assumingMemoryBound(to: Float.self))
             var c = n - 1
             while c >= 0 && leftCh == nil {
-                if rightCh == nil { rightCh = (p + c, n, frames) } else { leftCh = (p + c, n, frames) }
+                if toSkip > 0 { toSkip -= 1 }
+                else if rightCh == nil { rightCh = (p + c, n, frames) } else { leftCh = (p + c, n, frames) }
                 c -= 1
             }
         }
@@ -220,12 +226,27 @@ final class LoudnessEngine {
     linear > 0 ? 20 * log10(linear) : -.infinity
 }
 
+/// Fixed-size loudness histogram: 0.01 LU bins from -70 to +5 LUFS. Constant memory and cost however long it runs
+/// (the old growing lists were re-scanned and re-sorted every second). Results differ from exact by at most one bin.
+struct LoudnessHistogram {
+    static let lo = -70.0, step = 0.01, bins = 7500
+    var count = [Int32](repeating: 0, count: bins)
+    var energy = [Double](repeating: 0, count: bins)   // exact energy sum per bin, so gating means stay exact
+    var total = 0, totalEnergy = 0.0
+
+    static func bin(_ lufs: Double) -> Int { min(bins - 1, max(0, Int((lufs - lo) / step))) }
+    static func center(_ i: Int) -> Double { lo + (Double(i) + 0.5) * step }
+
+    mutating func add(lufs: Double, energy e: Double) {
+        let i = Self.bin(lufs); count[i] += 1; energy[i] += e; total += 1; totalEnergy += e
+    }
+}
+
 /// Turns 100 ms blocks into EBU R128 values. Runs on the main thread.
 struct LoudnessAnalyzer {
     private var recent: [Double] = []          // last 30 block energies (3 s)
-    private var gated: [Double] = []           // 400 ms gating-block energies above -70 LUFS
-    private var gatedSum = 0.0
-    private var shortTermValues: [Double] = [] // short-term loudness (LUFS) above -70, for LRA
+    private var gated = LoudnessHistogram()    // 400 ms gating blocks above -70 LUFS
+    private var shortTermHist = LoudnessHistogram()   // short-term loudness above -70, for LRA
     private var blocksSinceLRA = 0
     private var blocksSinceIntegrated = 0
 
@@ -256,10 +277,7 @@ struct LoudnessAnalyzer {
 
         if recent.count >= 4 {
             maxMomentary = max(maxMomentary, momentary)
-            if momentary > -70 {
-                gated.append(mEnergy)
-                gatedSum += mEnergy
-            }
+            if momentary > -70 { gated.add(lufs: momentary, energy: mEnergy) }
             blocksSinceIntegrated += 1
             if blocksSinceIntegrated >= 10 || integrated == -.infinity {
                 blocksSinceIntegrated = 0
@@ -268,28 +286,36 @@ struct LoudnessAnalyzer {
         }
         if recent.count >= 30 {
             maxShortTerm = max(maxShortTerm, shortTerm)
-            if shortTerm > -70 { shortTermValues.append(shortTerm) }
+            if shortTerm > -70 { shortTermHist.add(lufs: shortTerm, energy: sEnergy) }
             blocksSinceLRA += 1
             if blocksSinceLRA >= 10 { blocksSinceLRA = 0; computeLRA() }
         }
     }
 
     private mutating func computeIntegrated() {
-        guard !gated.isEmpty else { return }
-        // Compare energies instead of calling log10 per block.
-        let relGate = gatedSum / Double(gated.count) * 0.1   // -10 LU
+        guard gated.total > 0 else { return }
+        let relGate = lufs(gated.totalEnergy / Double(gated.total)) - 10   // -10 LU
         var s = 0.0, n = 0
-        for e in gated where e > relGate { s += e; n += 1 }
+        for i in LoudnessHistogram.bin(relGate)..<LoudnessHistogram.bins where gated.count[i] > 0 {
+            s += gated.energy[i]; n += Int(gated.count[i])
+        }
         integrated = n > 0 ? lufs(s / Double(n)) : -.infinity
     }
 
     private mutating func computeLRA() {
-        guard shortTermValues.count > 1 else { lra = 0; return }
-        let meanE = shortTermValues.reduce(0) { $0 + pow(10, ($1 + 0.691) / 10) } / Double(shortTermValues.count)
-        let gate = lufs(meanE) - 20
-        let v = shortTermValues.filter { $0 > gate }.sorted()
-        guard v.count > 1 else { lra = 0; return }
-        func pct(_ p: Double) -> Double { v[min(v.count - 1, Int((Double(v.count - 1) * p).rounded()))] }
+        let h = shortTermHist
+        guard h.total > 1 else { lra = 0; return }
+        let first = LoudnessHistogram.bin(lufs(h.totalEnergy / Double(h.total)) - 20)   // -20 LU relative gate
+        var n = 0
+        for i in first..<LoudnessHistogram.bins { n += Int(h.count[i]) }
+        guard n > 1 else { lra = 0; return }
+        // Same nearest-rank percentiles as before, read off cumulative bin counts.
+        func pct(_ p: Double) -> Double {
+            let rank = min(n - 1, Int((Double(n - 1) * p).rounded()))
+            var c = 0
+            for i in first..<LoudnessHistogram.bins { c += Int(h.count[i]); if c > rank { return LoudnessHistogram.center(i) } }
+            return LoudnessHistogram.center(LoudnessHistogram.bins - 1)
+        }
         lra = pct(0.95) - pct(0.10)
     }
 }

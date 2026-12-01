@@ -37,6 +37,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let mItem = NSMenuItem(), sItem = NSMenuItem(), iItem = NSMenuItem()
     private let lraItem = NSMenuItem(), tpItem = NSMenuItem(), statusItem = NSMenuItem()
     private var modeItems: [NSMenuItem] = []
+    private let sourceMenu = NSMenu()
+    private var source = MeterSource.saved {
+        didSet { MeterSource.saved = source }
+    }
     private let loginItem = NSMenuItem(title: "Buka saat login", action: #selector(toggleLogin), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -60,11 +64,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         box.engine = nil
         do {
             let b = box
-            try tap.start { list in b.engine?.process(list) }
+            try tap.start(source: source) { list in b.engine?.process(list) }
             let f = tap.format
             guard f.mFormatID == kAudioFormatLinearPCM, f.mFormatFlags & kAudioFormatFlagIsFloat != 0,
                   f.mBitsPerChannel == 32 else { throw TapError.status("Format tap tidak didukung", -1) }
-            box.engine = LoudnessEngine(sampleRate: f.mSampleRate, shared: shared)
+            box.engine = LoudnessEngine(sampleRate: f.mSampleRate, shared: shared, skipFromEnd: tap.skipFromEnd)
             errorText = nil
             statusItem.title = "\(tap.outputDeviceName) · \(String(format: "%.1f", f.mSampleRate / 1000)) kHz"
             installRateListener()
@@ -87,7 +91,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             AudioObjectRemovePropertyListenerBlock(dev, &addr, .main, block)
             rateListener = nil
         }
-        guard let dev = try? CA.defaultOutputDevice() else { return }
+        let dev = tap.deviceID
+        guard dev != kAudioObjectUnknown else { return }
         let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.scheduleRestart() }
         if AudioObjectAddPropertyListenerBlock(dev, &addr, .main, block) == noErr { rateListener = (dev, block) }
     }
@@ -145,6 +150,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         show.submenu = sub
         menu.addItem(show)
 
+        let src = NSMenuItem(title: "Sumber", action: nil, keyEquivalent: "")
+        src.submenu = sourceMenu
+        menu.addItem(src)
+
         let reset = NSMenuItem(title: "Reset Integrated / LRA / Peak", action: #selector(reset), keyEquivalent: "r")
         reset.target = self
         menu.addItem(reset)
@@ -160,6 +169,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateMenuValues()
         for mi in modeItems { mi.state = (mi.representedObject as? String) == mode.rawValue ? .on : .off }
         loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        // Rebuilt on open so plugged/unplugged interfaces show up.
+        sourceMenu.removeAllItems()
+        for (s, label) in MeterSource.all() {
+            let mi = NSMenuItem(title: label, action: #selector(pickSource(_:)), keyEquivalent: "")
+            mi.target = self
+            mi.representedObject = s
+            mi.state = s == source ? .on : .off
+            sourceMenu.addItem(mi)
+            if s.deviceUID == nil { sourceMenu.addItem(.separator()) }
+        }
+    }
+
+    @objc private func pickSource(_ sender: NSMenuItem) {
+        guard let s = sender.representedObject as? MeterSource, s != source else { return }
+        source = s
+        analyzer.reset()   // readings from the old source don't belong to the new one
+        start()
+        lastTitle = ""
+        tick()
     }
 
     func menuDidClose(_ menu: NSMenu) { menuOpen = false }

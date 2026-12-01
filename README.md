@@ -1,15 +1,32 @@
-# System Loudness Meter
+<p align="center">
+  <img src="docs/icon.png" width="128" alt="System Loudness Meter icon">
+</p>
 
-System-wide **LUFS and True Peak meter for macOS**. It measures the mixed
-output of every app on your Mac (Safari, Chrome, Apple Music, Reaper, Finder
-Quick Look, system sounds, and so on) according to **ITU-R BS.1770-4 / EBU R128**.
+<h1 align="center">System Loudness Meter</h1>
+
+<p align="center">
+  System-wide <b>LUFS & True Peak meter for macOS</b>, measured to <b>ITU-R BS.1770-4 / EBU R128</b>.
+</p>
+
+<p align="center">
+  <img alt="macOS 14.2+" src="https://img.shields.io/badge/macOS-14.2%2B-000000?logo=apple&logoColor=white">
+  <img alt="Swift" src="https://img.shields.io/badge/Swift-5-F05138?logo=swift&logoColor=white">
+  <img alt="Apple Silicon + Intel" src="https://img.shields.io/badge/Universal-Apple%20Silicon%20%2B%20Intel-555555">
+  <img alt="BS.1770-4" src="https://img.shields.io/badge/ITU--R-BS.1770--4-2E7D32">
+  <img alt="MIT License" src="https://img.shields.io/badge/License-MIT-blue">
+</p>
+
+It measures what every app on your Mac plays (Safari, Chrome, Apple Music,
+Reaper, Finder Quick Look, system sounds, and so on), or just one output device
+and channel pair, such as your audio interface's main outs. It only reads a copy
+of the audio, so it never touches your volume or your sound.
 
 This repository has two apps:
 
 | App | What it is | CPU (M1, measured) | RAM |
 |---|---|---|---|
 | **Loudness Meter Lite** (`SystemLoudnessMeterLite/`) | Just a number in the menu bar, plus a menu with every value | ~1.5–3% | ~32 MB |
-| **System Loudness Meter** (`SystemLoudnessMeter/`) | Full window: big readouts, bar meters, 60 s history graph, target presets | ~40% | ~115 MB |
+| **System Loudness Meter** (`SystemLoudnessMeter/`) | Full window: big readouts, bar meters, 60 s history graph, target presets | ~10% | ~105 MB |
 
 ## Features
 
@@ -18,7 +35,8 @@ This repository has two apps:
 - **True Peak** (dBTP) using polyphase oversampling: 4× up to 48 kHz, 2× up to 96 kHz
 - Max Momentary and Max Short-term (full app)
 - Target presets for Spotify/YouTube −14, Apple Music −16, Podcast −16, EBU R128 −23, and ATSC A/85 −24 (full app)
-- Restarts capture automatically when you change the default output device or its sample rate
+- **Source selection**: every app mixed to stereo (default), or one output device and channel pair without downmix, e.g. *MADIface Pro · ch 1–2* (menu **Sumber** in Lite, picker in the full app header)
+- Restarts capture automatically when you change the output device or its sample rate
 - Universal binary (Apple Silicon + Intel)
 
 ### Accuracy
@@ -34,13 +52,26 @@ These are the results of the included reference signals:
 
 ## Where it measures
 
-The meter uses a Core Audio **global process tap** (macOS 14.2+). It reads a
-*copy* of the audio that apps send to the system:
+The meter uses Core Audio **process taps** (macOS 14.2+). It reads a *copy* of
+the audio that apps send to an output device:
 
 ```
-Apps ──► (system output, e.g. Realphones) ──► Mac volume ──► speakers/headphones
+Apps ──► output device (Realphones, audio interface, …) ──► volume ──► speakers/headphones
   └──► copy ──► meter (numbers only)
 ```
+
+macOS has no single "last" master bus: every output device is its own
+endpoint. So you choose a **source**:
+
+| Source | What it reads | Use it when |
+|---|---|---|
+| **Semua aplikasi (stereo)** (default) | Every app's output, mixed to stereo | Apps play to a stereo device (built-in, headphones, Realphones, AirPods) |
+| **Device · ch X–Y** | Only audio sent to that device, no downmix, one channel pair | Apps play to a **multichannel interface** (RME MADIface, UAD, MOTU, …) |
+
+> **Why multichannel interfaces need a device source:** the global stereo mix
+> folds *all* of a device's channels into L/R. Reaper playing to channels 1–2 of
+> a 70-channel MADIface Pro then reads about **31 dB too low** (−18 LUFS shows
+> as about −50). Pick *MADIface Pro · ch 1–2* and the reading is correct.
 
 - What the meter measures is the **content level, before the Mac volume
   control** and before any processing on the output device. Muting or lowering
@@ -110,13 +141,14 @@ Apps you build yourself are not blocked, because they never get the quarantine f
 SystemLoudnessMeterLite/
   Sources/main.swift            menu bar UI (AppKit, NSStatusItem)
   Sources/Loudness.swift        BS.1770 DSP: K-weighting, gating, LRA, true peak
-  Sources/SystemAudioTap.swift  Core Audio global process tap + private aggregate device
-  Info.plist, build.sh
+  Sources/SystemAudioTap.swift  process tap (global or per device) + private aggregate device, source list
+  Info.plist, build.sh          ./build.sh install replaces the /Applications copy
 SystemLoudnessMeter/
   Sources/App.swift             SwiftUI window + menu bar extra
   Sources/MeterModel.swift      UI state, ballistics, history
-  Sources/Loudness.swift        same DSP (Lite has small CPU optimisations)
-  Sources/SystemAudioTap.swift  same capture code
+  build.sh                      also compiles the Lite folder's Loudness.swift + SystemAudioTap.swift
+icon/                           app icon (AppIcon.icns) and its generator
+docs/                           images for this README
   Info.plist, build.sh
 Tests/
   main.swift, run.sh            reference signals for the DSP
@@ -124,9 +156,12 @@ Tests/
 
 ## Known limitations
 
-- Tested so far only on one Mac (M1, macOS 15, 48 kHz). Bluetooth/AirPods
-  sample-rate switches, multichannel interfaces, Intel Macs, and macOS 14.x have
-  not been tested yet.
+- Tested so far only on one Mac (M1, macOS 15, 48 kHz). The device source was
+  checked live on an RME MADIface Pro (70 ch) to start and stream without errors;
+  level accuracy through it is covered by the channel-pair test, not yet by a
+  real playback test. Bluetooth/AirPods sample-rate switches, Intel Macs, and
+  macOS 14.x have not been tested yet.
+- A device source reads the device's first output stream only.
 - The UI is in Indonesian.
 - There is no auto-update, and builds are not notarized.
 
@@ -134,7 +169,9 @@ Tests/
 
 Meter LUFS dan True Peak untuk seluruh output audio Mac, sesuai standar
 BS.1770-4 / EBU R128. Meter ini hanya *membaca* salinan audio, sebelum volume Mac,
-jadi tidak pernah mengubah volume atau suara. Untuk build, jalankan
+jadi tidak pernah mengubah volume atau suara. Kalau memakai audio interface
+multichannel (mis. MADIface Pro), pilih **Sumber → device · ch 1–2**, karena mode
+"Semua aplikasi" melebur semua channel ke stereo dan angkanya jadi terlalu rendah. Untuk build, jalankan
 `./SystemLoudnessMeterLite/build.sh` (butuh macOS 14.2+ dan Command Line Tools).
 
 ## License

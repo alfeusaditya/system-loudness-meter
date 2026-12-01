@@ -47,6 +47,80 @@ enum CA {
     static func defaultOutputDevice() throws -> AudioObjectID {
         try get(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(kAudioObjectUnknown))
     }
+
+    /// Hardware and virtual devices that have output channels.
+    static func outputDevices() -> [OutputDevice] {
+        var addr = address(kAudioHardwarePropertyDevices)
+        var size: UInt32 = 0
+        let sys = AudioObjectID(kAudioObjectSystemObject)
+        guard AudioObjectGetPropertyDataSize(sys, &addr, 0, nil, &size) == noErr else { return [] }
+        var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(sys, &addr, 0, nil, &size, &ids) == noErr else { return [] }
+        return ids.compactMap { id in
+            let ch = outputChannels(id)
+            guard ch > 0, let uid = try? string(id, kAudioDevicePropertyDeviceUID),
+                  !uid.hasPrefix("loudnessmeter.agg.") else { return nil }
+            return OutputDevice(id: id, uid: uid, name: (try? string(id, kAudioObjectPropertyName)) ?? uid, channels: ch)
+        }
+    }
+
+    static func device(uid: String) -> AudioObjectID? {
+        outputDevices().first { $0.uid == uid }?.id
+    }
+
+    /// Channels of the first output stream, the stream a device tap reads.
+    static func outputChannels(_ id: AudioObjectID) -> Int {
+        var addr = address(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(id, &addr, 0, nil, &size) == noErr, size > 0 else { return 0 }
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: 16)
+        defer { raw.deallocate() }
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, raw) == noErr else { return 0 }
+        let abl = UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to: AudioBufferList.self))
+        return abl.first.map { Int($0.mNumberChannels) } ?? 0
+    }
+}
+
+struct OutputDevice {
+    let id: AudioObjectID
+    let uid: String
+    let name: String
+    let channels: Int
+}
+
+/// What the meter listens to. No device: every app mixed to stereo (global tap).
+/// A device: only audio sent to that device, without downmix, one channel pair.
+/// The global stereo mix averages all channels of a multichannel output
+/// (e.g. 70-ch MADIface Pro reads ~31 dB low), so pro interfaces need a device source.
+struct MeterSource: Hashable {
+    var deviceUID: String?
+    var pair = 0   // 0 = ch 1–2, 1 = ch 3–4, ...
+
+    static var saved: MeterSource {
+        get {
+            MeterSource(deviceUID: UserDefaults.standard.string(forKey: "sourceUID"),
+                        pair: UserDefaults.standard.integer(forKey: "sourcePair"))
+        }
+        set {
+            UserDefaults.standard.set(newValue.deviceUID, forKey: "sourceUID")
+            UserDefaults.standard.set(newValue.pair, forKey: "sourcePair")
+        }
+    }
+
+    /// Every selectable source with its menu label.
+    static func all() -> [(MeterSource, String)] {
+        var out: [(MeterSource, String)] = [(MeterSource(), "Semua aplikasi (stereo)")]
+        for d in CA.outputDevices() {
+            if d.channels <= 2 {
+                out.append((MeterSource(deviceUID: d.uid), d.name))
+            } else {
+                for p in 0..<(d.channels / 2) {
+                    out.append((MeterSource(deviceUID: d.uid, pair: p), "\(d.name) · ch \(p * 2 + 1)–\(p * 2 + 2)"))
+                }
+            }
+        }
+        return out
+    }
 }
 
 final class SystemAudioTap {
@@ -59,15 +133,32 @@ final class SystemAudioTap {
 
     private(set) var format = AudioStreamBasicDescription()
     private(set) var outputDeviceName = ""
+    private(set) var deviceID = AudioObjectID(kAudioObjectUnknown)   // device whose clock/rate we follow
+    /// Channels to skip from the end of the tap so the engine reads the chosen pair.
+    private(set) var skipFromEnd = 0
 
-    func start(handler: @escaping Handler) throws {
+    func start(source: MeterSource, handler: @escaping Handler) throws {
         stop()
 
-        let outID = try CA.defaultOutputDevice()
+        // A device that was unplugged falls back to the global mix instead of failing.
+        let deviceTap = source.deviceUID.flatMap { CA.device(uid: $0) }
+        let outID = try deviceTap ?? CA.defaultOutputDevice()
+        deviceID = outID
         let outUID = try CA.string(outID, kAudioDevicePropertyDeviceUID)
-        outputDeviceName = (try? CA.string(outID, kAudioObjectPropertyName)) ?? "Unknown"
+        let name = (try? CA.string(outID, kAudioObjectPropertyName)) ?? "Unknown"
 
-        let desc = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
+        let desc: CATapDescription
+        var pair = 0
+        if deviceTap != nil {
+            // shortcut: taps the device's first output stream only, add a stream choice if a device ever splits channels across streams
+            desc = CATapDescription(__excludingProcesses: [], andDeviceUID: outUID, withStream: 0)
+            let ch = CA.outputChannels(outID)
+            pair = ch > 2 ? min(source.pair, ch / 2 - 1) : 0
+            outputDeviceName = ch > 2 ? "\(name) ch \(pair * 2 + 1)–\(pair * 2 + 2)" : name
+        } else {
+            desc = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
+            outputDeviceName = "Semua aplikasi → \(name)"
+        }
         desc.uuid = UUID()
         desc.name = "System Loudness Meter Tap"
         desc.isPrivate = true
@@ -77,6 +168,7 @@ final class SystemAudioTap {
         try check(AudioHardwareCreateProcessTap(desc, &tid), "Membuat process tap")
         tapID = tid
         format = try CA.get(tapID, kAudioTapPropertyFormat, AudioStreamBasicDescription())
+        skipFromEnd = deviceTap != nil ? max(0, Int(format.mChannelsPerFrame) - pair * 2 - 2) : 0
 
         let config: [String: Any] = [
             kAudioAggregateDeviceNameKey: "System Loudness Meter",

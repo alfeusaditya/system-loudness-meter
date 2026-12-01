@@ -1,3 +1,4 @@
+import Observation
 import Foundation
 import CoreAudio
 import AppKit
@@ -22,44 +23,57 @@ enum LoudnessTarget: String, CaseIterable, Identifiable {
     var ceiling: Double { self == .atsc ? -2 : -1 }
 }
 
-@MainActor
-final class MeterModel: ObservableObject {
+/// @Observable: SwiftUI tracks each property per view, so 30 Hz peak updates redraw only the meter bars,
+/// not the whole window (the old ObservableObject invalidated everything on every set).
+@MainActor @Observable
+final class MeterModel {
     static let historyLength = 600 // 60 s at 10 blocks/s
     static let debug = ProcessInfo.processInfo.environment["LOUDNESS_DEBUG"] != nil
 
-    @Published var momentary = -Double.infinity
-    @Published var shortTerm = -Double.infinity
-    @Published var integrated = -Double.infinity
-    @Published var lra = 0.0
-    @Published var maxMomentary = -Double.infinity
-    @Published var maxShortTerm = -Double.infinity
-    @Published var maxTruePeak = -Double.infinity
-    @Published var maxTruePeakL = -Double.infinity
-    @Published var maxTruePeakR = -Double.infinity
-    @Published var measuredSeconds = 0.0
+    var momentary = -Double.infinity
+    var shortTerm = -Double.infinity
+    var integrated = -Double.infinity
+    var lra = 0.0
+    var maxMomentary = -Double.infinity
+    var maxShortTerm = -Double.infinity
+    var maxTruePeak = -Double.infinity
+    var maxTruePeakL = -Double.infinity
+    var maxTruePeakR = -Double.infinity
+    var measuredSeconds = 0.0
 
     // Bar meters (dBTP) with ballistics
-    @Published var peakL = -Double.infinity
-    @Published var peakR = -Double.infinity
-    @Published var holdL = -Double.infinity
-    @Published var holdR = -Double.infinity
+    @ObservationIgnored var peakL = -Double.infinity   // read by PeakBarsView's own 30 Hz timer, not SwiftUI
+    @ObservationIgnored var peakR = -Double.infinity   // read by PeakBarsView's own 30 Hz timer, not SwiftUI
+    @ObservationIgnored var holdL = -Double.infinity   // read by PeakBarsView's own 30 Hz timer, not SwiftUI
+    @ObservationIgnored var holdR = -Double.infinity   // read by PeakBarsView's own 30 Hz timer, not SwiftUI
 
-    @Published var momentaryHistory: [Double] = []
-    @Published var shortTermHistory: [Double] = []
+    @ObservationIgnored var momentaryHistory: [Double] = []   // views redraw on historyVersion (5 Hz)
+    @ObservationIgnored var shortTermHistory: [Double] = []
+    var historyVersion = 0
+    @ObservationIgnored private var blocksSincePublish = 0
 
-    @Published var deviceName = "—"
-    @Published var sampleRate = 0.0
-    @Published var oversampling = 4
-    @Published var status = "Memulai…"
-    @Published var running = false
-    @Published var signalPresent = false
-    @Published var menuText = "— LUFS"
+    var deviceName = "—"
+    var sampleRate = 0.0
+    var oversampling = 4
+    var status = "Memulai…"
+    var running = false
+    var signalPresent = false
+    var menuText = "— LUFS"
 
-    @Published var target: LoudnessTarget = .spotify {
+    var target: LoudnessTarget = .spotify {
         didSet { UserDefaults.standard.set(target.rawValue, forKey: "target") }
     }
-    @Published var paused = false
-    @Published var alwaysOnTop = false {
+    var source = MeterSource.saved {
+        didSet {
+            guard source != oldValue else { return }
+            MeterSource.saved = source
+            reset()   // readings from the old source don't belong to the new one
+            start()
+        }
+    }
+    var sources: [(MeterSource, String)] = []   // refreshed on each start, not per redraw
+    var paused = false
+    var alwaysOnTop = false {
         didSet { applyWindowLevel() }
     }
 
@@ -92,17 +106,18 @@ final class MeterModel: ObservableObject {
 
     func start() {
         tap.stop()
+        sources = MeterSource.all()
         do {
             // Engine is created after the tap reports its format, but the IO
             // block must exist first, so it reads the engine through a box.
             let box = EngineBox()
-            try tap.start { list in box.engine?.process(list) }
+            try tap.start(source: source) { list in box.engine?.process(list) }
             let fmt = tap.format
             guard fmt.mFormatID == kAudioFormatLinearPCM,
                   fmt.mFormatFlags & kAudioFormatFlagIsFloat != 0, fmt.mBitsPerChannel == 32 else {
                 throw TapError.status("Format tap tidak didukung", -1)
             }
-            let e = LoudnessEngine(sampleRate: fmt.mSampleRate, shared: shared)
+            let e = LoudnessEngine(sampleRate: fmt.mSampleRate, shared: shared, skipFromEnd: tap.skipFromEnd)
             box.engine = e
             engine = e
             sampleRate = fmt.mSampleRate
@@ -140,7 +155,8 @@ final class MeterModel: ObservableObject {
             AudioObjectRemovePropertyListenerBlock(dev, &addr, .main, block)
             rateListener = nil
         }
-        guard let dev = try? CA.defaultOutputDevice() else { return }
+        let dev = tap.deviceID
+        guard dev != kAudioObjectUnknown else { return }
         let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             MainActor.assumeIsolated { self?.scheduleRestart() }
         }
@@ -183,7 +199,9 @@ final class MeterModel: ObservableObject {
             momentaryHistory.removeFirst(momentaryHistory.count - Self.historyLength)
             shortTermHistory.removeFirst(shortTermHistory.count - Self.historyLength)
         }
-        if !blocks.isEmpty { publishAnalyzer() }
+        // Every block is measured; the UI is refreshed at 5 Hz (each SwiftUI refresh costs a window-wide layout pass).
+        blocksSincePublish += blocks.count
+        if blocksSincePublish >= 2 { blocksSincePublish = 0; publishAnalyzer() }
 
         // Bar ballistics: instant attack, 24 dB/s release, 2 s peak hold
         let decay = 24.0 * dt
@@ -196,20 +214,23 @@ final class MeterModel: ObservableObject {
         if r >= holdR || now.timeIntervalSince(holdTimeR) > 2 { holdR = r; holdTimeR = now }
 
         if max(peak.0, peak.1) > 1e-6 { lastSignalTime = now }
-        signalPresent = now.timeIntervalSince(lastSignalTime) < 1
+        let present = now.timeIntervalSince(lastSignalTime) < 1
+        if present != signalPresent { signalPresent = present }   // sets notify even when unchanged
 
         if callbacks != lastCallbacks {
             lastCallbacks = callbacks
             lastCallbackTime = now
-            if running { status = paused ? "Dijeda (M/S tetap jalan)" : "Mengukur" }
+            let st = paused ? "Dijeda (M/S tetap jalan)" : "Mengukur"
+            if running && status != st { status = st }
         } else if running && now.timeIntervalSince(lastCallbackTime) > 2 {
-            status = "Tidak ada data audio dari sistem"
+            if status != "Tidak ada data audio dari sistem" { status = "Tidak ada data audio dari sistem" }
         }
 
         menuCounter += 1
-        if menuCounter >= 8 {
+        if menuCounter >= 30 {   // menu bar text once per second: each status-item refresh is a SwiftUI pass
             menuCounter = 0
-            menuText = "S \(fmt(analyzer.shortTerm))  I \(fmt(analyzer.integrated))  TP \(fmt(maxTruePeak))"
+            let mt = "S \(fmt(analyzer.shortTerm))  I \(fmt(analyzer.integrated))  TP \(fmt(maxTruePeak))"
+            if mt != menuText { menuText = mt }
             if Self.debug {
                 FileHandle.standardError.write("[\(status)] \(deviceName) \(sampleRate) cb=\(callbacks) \(menuText) peakL=\(fmt(peakL))\n".data(using: .utf8)!)
             }
@@ -217,16 +238,19 @@ final class MeterModel: ObservableObject {
     }
 
     private func publishAnalyzer() {
-        momentary = analyzer.momentary
-        shortTerm = analyzer.shortTerm
-        integrated = analyzer.integrated
-        lra = analyzer.lra
-        maxMomentary = analyzer.maxMomentary
-        maxShortTerm = analyzer.maxShortTerm
+        historyVersion &+= 1
+        if momentary != analyzer.momentary { momentary = analyzer.momentary }
+        if shortTerm != analyzer.shortTerm { shortTerm = analyzer.shortTerm }
+        if integrated != analyzer.integrated { integrated = analyzer.integrated }
+        if lra != analyzer.lra { lra = analyzer.lra }
+        if maxMomentary != analyzer.maxMomentary { maxMomentary = analyzer.maxMomentary }
+        if maxShortTerm != analyzer.maxShortTerm { maxShortTerm = analyzer.maxShortTerm }
         maxTruePeakL = dB(analyzer.maxTruePeak.0)
         maxTruePeakR = dB(analyzer.maxTruePeak.1)
         maxTruePeak = max(maxTruePeakL, maxTruePeakR)
-        measuredSeconds = analyzer.measuredSeconds
+        if Int(analyzer.measuredSeconds) != Int(measuredSeconds) || analyzer.measuredSeconds < measuredSeconds {
+            measuredSeconds = analyzer.measuredSeconds   // display shows whole seconds
+        }
     }
 }
 
